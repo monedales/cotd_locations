@@ -1,0 +1,13 @@
+{
+  "_fonte": "JSON #entity-location-monster-data das páginas cloversalad.com/maps/<mapa>/<monstro>-location/, copiado em 2026-12-08. Ordem = MAP_MONSTER_ORDER.",
+  "monsters": [
+    {"monster": "Shredder", "start_date": "2024-05-01", "positions": 3, "rotation": "13223123321323233222221133"},
+    {"monster": "Bessie", "start_date": "2024-05-01", "positions": 4, "rotation": "14332414241213322331334313"},
+    {"monster": "Don Pedro", "start_date": "2024-05-01", "positions": 3, "rotation": "31221321123121211222223311"},
+    {"monster": "Kraken", "start_date": "2024-05-01", "positions": 4, "rotation": "34112434243231122113114131"},
+    {"monster": "Bunyip", "start_date": "2024-05-01", "positions": 4, "rotation": "34112434243231122113114131"},
+    {"monster": "Nessie", "start_date": "2024-05-01", "positions": 6, "rotation": "15225625541523255222226133"},
+    {"monster": "Naga", "start_date": "2026-04-03", "positions": 4, "rotation": "32114232423431144113112131"},
+    {"monster": "Boiuna", "start_date": "2024-05-01", "positions": 4, "rotation": "34112434243231122113114131"}
+  ]
+}
