@@ -1,0 +1,17 @@
+flowchart TD
+    H["send_notification(date, [])<br/>(date header)"] --> L{"for each of the 8 maps"}
+    L --> Q{"is_already_sent?"}
+    Q -- yes --> L
+    Q -- no --> P{"main screenshot<br/>found by timestamp?"}
+    P -- no --> L
+    P -- yes --> N["notify_monster<br/>(main, context if any, reference)"]
+    N --> J["get_spot_for_map"]
+    J --> K["find_spot_code<br/>(table, else 26-day cycle)"]
+    K --> X["send_notification<br/>(Discord webhook)"]
+    X -- "2xx" --> M["mark_as_sent"]
+    X -- "error" --> E["log error"]
+    M --> L
+    E --> L
+
+    style H fill:#ece4f7,color:#3b2a54
+    style X fill:#ece4f7,color:#3b2a54

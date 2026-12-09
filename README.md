@@ -1,65 +1,87 @@
 # 🐟 Creatures of the Deep: Monster Location Notifier
 
-## Description
+Every day, the YouTuber Browind posts a video visiting the 8 maps of
+*Creatures of the Deep* and revealing where each legendary monster is
+hiding. This project watches that video for you: a Python pipeline
+finds the exact moment each monster is revealed, grabs the screenshots,
+adds the spot of the day, and posts everything to a Discord channel
+for my clan, so nobody needs to watch 30 minutes of video.
 
-Python pipeline that detects the monster reveal moment on each of the
-game's 8 maps from the daily video posted on Browind's YouTube channel,
-and prepares ready-to-send screenshots plus map and monster
-identification for a Discord notification to a game clan, without
-anyone needing to watch the full video.
+![Discord notification example](docs/images/discord_example.png)
 
-## Instructions
+## How it works
 
-### Dependencies
+### 1. Find today's video
 
-- Python 3.14
-- Homebrew packages: `tesseract`, `ffmpeg`
+The pipeline lists the channel's last 5 uploads and picks the one
+whose **title** has today's date in São Paulo time (for example,
+*"All Monster Location December 8, 2026"*). The title is the source of
+truth for the date: YouTube's upload date is off by about a day,
+which once made the pipeline process yesterday's video.
 
-### Setup
+### 2. Spot the reveal moment
 
-```bash
-python3.14 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-brew install tesseract ffmpeg
-cp .env.example .env
-```
+On every map, the same sequence happens: the bait makes a large
+circular shadow, small white bubbles appear near the boat, the rod is
+cast, and a **white speech balloon** pops up. That balloon is the
+trigger.
 
-Fill in `DISCORD_WEBHOOK_URL` in `.env` with your webhook URL.
+| Bait shadow and bubbles | Reveal balloon (the trigger) |
+|---|---|
+| ![bubbles](docs/images/bubbles.png) | ![reveal balloon](docs/images/message-coco2.png) |
 
-### Running
+### 3. Look only where the balloon appears
 
-```bash
-cd src
-python3.14 main.py
-```
+Scanning the full frame produced many false positives (HUD numbers,
+other players' nametags, the fishing minigame bar, rocks). So the
+search is limited to a fixed **Region of Interest** (yellow box),
+measured on real 480p frames.
 
-## Project Structure
+![ROI on a real frame](docs/images/roi_test.png)
 
-```
-cotd_locations/
-├── src/
-│   ├── main.py            entry point: runs the full pipeline
-│   ├── video_ops.py       download, scanning, dedup, map assignment
-│   ├── image_ops.py       generic image ops (crop, contours, OCR)
-│   ├── notifier.py        Discord webhook notification
-│   ├── spot_table.py      daily spot lookup from community data
-│   ├── sent_log.py        tracks which notifications were confirmed
-│   │                      sent, to avoid duplicates on re-runs
-│   ├── exceptions.py      pipeline-specific exception hierarchy
-│   ├── data_types.py      shared type aliases
-│   └── consts.py          calibration constants
-│
-├── tools/
-│   ├── debug_roi.py       ROI/contour calibration helper
-│   └── debug_video_info.py   inspects yt-dlp metadata without
-│                              downloading the video
-│
-└── data/
-    ├── spot_table.json    daily monster-spot codes shared by the
-    │                      community
-    └── sent_log.json      runtime state, not versioned (gitignored)
-```
+Inside the ROI, the frame goes to grayscale, then to pure black and
+white (threshold). The balloon becomes a white rectangle, and a
+contour of the right size is a candidate.
+
+| Grayscale ROI | After threshold |
+|---|---|
+| ![gray](docs/images/roi_gray_test.png) | ![binary](docs/images/roi_binary_test.png) |
+
+### 4. Filter and deduplicate
+
+The video is sampled every 500 ms, so one reveal produces many
+candidates. Candidates without readable text (OCR with Tesseract) are
+discarded, close candidates are grouped into one event, and the video
+is split at the 7 largest time gaps, which always leaves exactly 8
+events. One map can show more than one balloon in the same event:
+
+![another balloon in the same event](docs/images/message-coco.png)
+
+### 5. Name the map and the monster
+
+The first idea was to read the monster's name from the catch card
+with OCR. It turned out to be unnecessary: each map always has the
+same monster, and the video always visits the maps in the same order.
+So the 1st event is Paradise Island (Shredder), the 2nd is Great Lakes
+(Bessie), and so on.
+
+![catch card, not used](docs/images/monster-bessie.png)
+
+### 6. Add the spot of the day
+
+Each monster has a few numbered spots, and they repeat in a **26-day
+cycle**. The pipeline looks up the date in a community table
+(`data/spot_table.json`) and, when the date is not there, predicts it
+from the cycle.
+
+### 7. Post to Discord
+
+A date header, then one message per map with the name, the spot and 3
+images: the reveal screenshot, a context screenshot from 10 seconds
+before, and the monster's reference map. Some screenshots still come
+out wrong (other in-game balloons look the same), which is why the
+spot and the reference map always go along: they let players find the
+monster anyway.
 
 ## Pipeline
 
@@ -67,15 +89,20 @@ cotd_locations/
 
 ```mermaid
 flowchart TD
-    A["download_video(url)"] --> B["find_monsters_frames<br/>(geometric detection in the ROI)"]
+    S["run(target_date)"] --> C1["cleanup_old_media<br/>(videos > 3 days, screenshots > 14 days)"]
+    C1 --> C2["clean_debug_screenshots<br/>(loose debug crops)"]
+    C2 --> T["target date<br/>(today in America/Sao_Paulo)"]
+    T --> V["find_video_url_for_date<br/>(last 5 channel videos, date in title)"]
+    V --> A["download_video<br/>(≤480p, named by title date)"]
+    A --> B["find_monsters_frames<br/>(geometric detection in the ROI)"]
     B --> C["filter_frames_with_text<br/>(OCR text filter)"]
     C --> D["reduce_duplicates<br/>(time-proximity dedup)"]
-    D --> E["separate_monsters_group<br/>(split at the largest gaps)"]
+    D --> E["separate_monsters_group<br/>(split at the 7 largest gaps)"]
     E --> F["assign_monsters_map<br/>(sequential map/monster assignment)"]
-    F --> G["extract_monsters_locations<br/>(balloon + context screenshot)"]
+    F --> G["extract_monsters_locations<br/>(main + context frame, 10s before)"]
     G --> H["save_monster_locations<br/>(saved to disk)"]
 
-    style A fill:#ece4f7,color:#3b2a54
+    style S fill:#ece4f7,color:#3b2a54
     style H fill:#ece4f7,color:#3b2a54
 ```
 
@@ -83,65 +110,171 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    I["notify_monster<br/>(map, monster, screenshots)"] --> J["get_spot_for_map<br/>(daily spot lookup)"]
-    J --> K["send_notification<br/>(posts to Discord webhook)"]
+    H["send_notification(date, [])<br/>(date header)"] --> L{"for each of the 8 maps"}
+    L --> Q{"is_already_sent?"}
+    Q -- yes --> L
+    Q -- no --> P{"main screenshot<br/>found by timestamp?"}
+    P -- no --> L
+    P -- yes --> N["notify_monster<br/>(main, context if any, reference)"]
+    N --> J["get_spot_for_map"]
+    J --> K["find_spot_code<br/>(table, else 26-day cycle)"]
+    K --> X["send_notification<br/>(Discord webhook)"]
+    X -- "2xx" --> M["mark_as_sent"]
+    X -- "error" --> E["log error"]
+    M --> L
+    E --> L
 
-    style I fill:#ece4f7,color:#3b2a54
-    style K fill:#ece4f7,color:#3b2a54
+    style H fill:#ece4f7,color:#3b2a54
+    style X fill:#ece4f7,color:#3b2a54
 ```
 
-Before calling `notify_monster` for each map, `main.py` checks
-`sent_log.json` to skip notifications already confirmed as sent for
-that date, and only records success after a real confirmation from
-Discord — this keeps re-running the pipeline **idempotent**: safe to
-retry without duplicating messages that already went through. A
-network timeout that happens *after* Discord already received the
-message is a known edge case that can still cause a duplicate, since
-the client never gets that confirmation.
+Re-running the pipeline is **idempotent**: `data/sent_log.json`
+records each map only after Discord confirms it, so a second run skips
+what already went through. A timeout that happens *after* Discord
+received the message can still cause a duplicate, since the client
+never gets that confirmation.
+
+## Setup
+
+### Dependencies
+
+- Python 3.14
+- Homebrew packages: `tesseract`, `ffmpeg`, `deno`
+  (yt-dlp needs a JavaScript runtime to download from YouTube; deno is
+  the one it uses by default)
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+brew install tesseract ffmpeg deno
+cp .env.example .env
+```
+
+Fill in `DISCORD_WEBHOOK_URL` in `.env` with your webhook URL.
+
+### Running
+
+The code uses relative paths, so run it from inside `src/`:
+
+```bash
+cd src
+python3.14 main.py                                   # today's video
+python3.14 -c "from main import run; run('2026-12-08')"   # a specific date
+```
+
+Old videos (older than 3 days) and screenshots (older than 14 days)
+are deleted automatically at the start of each run.
+
+### Tests
+
+From the project root:
+
+```bash
+python3.14 -m pytest
+```
+
+The tests never touch the network, Discord or the real Tesseract:
+yt-dlp, the webhook and OCR are replaced by test doubles, and the
+video functions run on a small synthetic video generated during the
+test.
+
+## Project Structure
+
+```
+cotd_locations/
+├── src/
+│   ├── main.py            entry point: run() executes the full pipeline
+│   ├── video_ops.py       video search/download, scanning, dedup,
+│   │                      map assignment, media cleanup
+│   ├── image_ops.py       generic image ops (crop, contours, OCR)
+│   ├── notifier.py        Discord webhook notification
+│   ├── spot_table.py      spot of the day (table + 26-day cycle)
+│   ├── sent_log.py        tracks confirmed notifications
+│   ├── exceptions.py      pipeline exception hierarchy
+│   ├── data_types.py      shared type aliases
+│   └── consts.py          calibration and configuration constants
+│
+├── tests/                 pytest suite (+ fixtures/)
+│
+├── tools/
+│   ├── debug_roi.py           ROI/contour calibration helper
+│   ├── debug_video_info.py    inspects yt-dlp metadata
+│   └── benchmark_pipeline.py  times each detection phase
+│
+├── data/
+│   ├── spot_table.json    daily spot codes shared by the community
+│   └── sent_log.json      runtime state (gitignored)
+│
+├── media/
+│   ├── monster_locations/ reference map of each monster
+│   ├── videos/            downloaded videos (gitignored, auto-cleaned)
+│   └── screenshots/       pipeline output (gitignored, auto-cleaned)
+│
+└── docs/
+    ├── images/            images used in this README
+    └── spec/              technical spec (Portuguese), history, diagrams
+```
 
 ## Glossary
 
-- **yt-dlp**: command-line tool (used here as a Python library) to
-  download videos from YouTube; also used to fetch video metadata,
-  like the upload date, without downloading the file
-- **OCR (Optical Character Recognition)**: technology that reads text
-  from images (used here via Tesseract, to read the balloon message)
+- **yt-dlp**: tool (used here as a Python library) to list and
+  download YouTube videos and read their metadata
+- **OCR (Optical Character Recognition)**: reading text from images
+  (here via Tesseract, to check the balloon has real text)
 - **ROI (Region of Interest)**: a fixed region of the screen where the
-  search is restricted, to avoid false positives from unrelated areas
-- **Geometric detection**: finding shapes in an image based on contour
-  size and proportion, without relying on fixed pixel coordinates
-- **Threshold (binary thresholding)**: converting a grayscale image
-  into pure black-and-white, based on a brightness cutoff, to simplify
-  shape detection
-- **Deduplication**: removing repeated detections of the same
-  real-world event, so only one representative screenshot per map is
-  kept
-- **Webhook**: a URL that lets an external app post directly into a
-  specific Discord channel, without needing a full bot setup
-- **Idempotency**: the property of an operation being safe to repeat
-  without changing the outcome beyond the first successful run —
-  here, re-running the pipeline for a date already fully notified
-  produces no new messages
+  search is restricted, to avoid false positives elsewhere
+- **Threshold (binary thresholding)**: turning a grayscale image into
+  pure black and white based on a brightness cutoff
+- **Geometric detection**: finding shapes by contour size and
+  proportion, without fixed pixel coordinates
+- **Deduplication**: keeping one detection per real event
+- **Spot**: the numbered position where a monster is on a given day;
+  spots repeat every 26 days
+- **Webhook**: a URL that lets an app post into a Discord channel
+  without a full bot
+- **Idempotency**: an operation that is safe to repeat; here, running
+  the pipeline twice for the same day sends nothing new
 
 ## Resources
 
-- [OpenCV](https://opencv.org/): geometric detection, image processing
+- [OpenCV](https://opencv.org/): image processing and contour detection
 - [Tesseract](https://github.com/tesseract-ocr/tesseract) /
   [pytesseract](https://github.com/madmaze/pytesseract): OCR
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp): video download
-- [ffmpeg](https://ffmpeg.org/): video and audio handling
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp): video search and download
+- [ffmpeg](https://ffmpeg.org/): merges video and audio after download
 - [httpx](https://www.python-httpx.org/): Discord webhook requests
 - [python-dotenv](https://github.com/theskumar/python-dotenv): loads
-  secrets (webhook URL) from a local `.env` file
-- [loguru](https://github.com/Delgan/loguru): structured logging
+  the webhook URL from `.env`
+- [loguru](https://github.com/Delgan/loguru): logging
+- [pytest](https://pytest.org/): tests
 
 ## Status
 
-- [x] Environment setup
-- [x] Balloon detection (manual crop to geometric detection)
-- [x] Video automation (download, OCR filter, deduplication)
+- [x] Balloon detection on real videos (ROI + OCR filter + dedup)
 - [x] Map/monster assignment by sequential order
-- [ ] Refinements (nightly automation)
-- [x] Discord integration (validated end-to-end with test server;
-      swapping to the clan's real webhook)
-- [ ] Automated test suite
+- [x] Discord notification with date header, spot and 3 images
+- [x] Idempotent re-runs (`sent_log.json`)
+- [x] Automatic search for today's video
+- [x] Spot prediction from the 26-day cycle
+- [x] Automatic cleanup of old videos and screenshots
+- [x] Unit test suite (pytest)
+- [ ] Daily scheduled run
+- [ ] Architecture restructuring (under study): the pipeline has grown
+      into one long synchronous run; splitting frame capture from
+      processing, possibly with Redis and a message queue such as
+      RabbitMQ, is being explored as a learning step
+
+## Credits
+
+- **[Browind](https://www.youtube.com/@BrowindChannel)**, for posting
+  the daily monster location videos that this whole project depends on
+- **Rexi**, the player who discovered that the monster spots repeat in
+  a cycle, and shared it with the community
+- **[cloversalad](https://cloversalad.com/)**, whose spot rotation data
+  is used to check the cycle prediction in the tests
+- **Sabrina**, from game community, who put together the spot table
+  spreadsheet
+
+This is a fan project for my clan, not affiliated with the game or its
+developers.

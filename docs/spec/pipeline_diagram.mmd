@@ -1,0 +1,16 @@
+flowchart TD
+    S["run(target_date)"] --> C1["cleanup_old_media<br/>(videos > 3 days, screenshots > 14 days)"]
+    C1 --> C2["clean_debug_screenshots<br/>(loose debug crops)"]
+    C2 --> T["target date<br/>(today in America/Sao_Paulo)"]
+    T --> V["find_video_url_for_date<br/>(last 5 channel videos, date in title)"]
+    V --> A["download_video<br/>(≤480p, named by title date)"]
+    A --> B["find_monsters_frames<br/>(geometric detection in the ROI)"]
+    B --> C["filter_frames_with_text<br/>(OCR text filter)"]
+    C --> D["reduce_duplicates<br/>(time-proximity dedup)"]
+    D --> E["separate_monsters_group<br/>(split at the 7 largest gaps)"]
+    E --> F["assign_monsters_map<br/>(sequential map/monster assignment)"]
+    F --> G["extract_monsters_locations<br/>(main + context frame, 10s before)"]
+    G --> H["save_monster_locations<br/>(saved to disk)"]
+
+    style S fill:#ece4f7,color:#3b2a54
+    style H fill:#ece4f7,color:#3b2a54
