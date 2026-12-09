@@ -1,3 +1,4 @@
+import argparse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -150,6 +151,36 @@ def run(target_date: str | None = None) -> None:
             )
             continue
 
+
+def valid_date(text: str) -> str:
+    """Tipo do argumento --date: aceita só AAAA-MM-DD de verdade."""
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"data inválida: '{text}' (use AAAA-MM-DD, ex: 2026-12-09)"
+        )
+    return text
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Detecta os monstros do vídeo do dia e avisa o Discord."
+    )
+    parser.add_argument(
+        "--date",
+        type=valid_date,
+        default=None,
+        help="dia do vídeo, AAAA-MM-DD (padrão: hoje no fuso do clã)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    run(args.date)
+
+
 if __name__ == "__main__":
     # run_pipeline("../media/screenshots/message-coco.png")
-    run()
+    main()

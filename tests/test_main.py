@@ -202,3 +202,31 @@ def test_run_skips_map_without_main_frame_and_keeps_others_aligned(pipeline):
     for _map, paths, index, _date in calls:
         assert paths == expected_paths(index), index
     assert 4 not in pipeline.sent
+
+
+# --- linha de comando (--date) ---------------------------------------
+
+
+def test_main_sem_date_usa_o_padrao_de_run(monkeypatch):
+    received = []
+    monkeypatch.setattr(main, "run", lambda target_date: received.append(target_date))
+    main.main([])
+    assert received == [None]
+
+
+def test_main_com_date_repassa_a_data_para_run(monkeypatch):
+    received = []
+    monkeypatch.setattr(main, "run", lambda target_date: received.append(target_date))
+    main.main(["--date", "2026-12-09"])
+    assert received == ["2026-12-09"]
+
+
+@pytest.mark.parametrize("bad", ["09/12/2026", "2026-13-01", "2026-02-30", "ontem"])
+def test_main_recusa_data_invalida_sem_rodar(monkeypatch, capsys, bad):
+    received = []
+    monkeypatch.setattr(main, "run", lambda target_date: received.append(target_date))
+    with pytest.raises(SystemExit) as exc:
+        main.main(["--date", bad])
+    assert exc.value.code == 2
+    assert received == []
+    assert "data inválida" in capsys.readouterr().err
