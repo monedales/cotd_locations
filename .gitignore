@@ -1,0 +1,17 @@
+# saída do pipeline (limpa automaticamente por cleanup_old_media)
+media/videos/
+media/screenshots/
+
+# virtual env
+.venv/
+
+# cache do python / pytest
+__pycache__/
+.pytest_cache/
+
+# config local
+.env
+.claude/
+
+# estado local de envios ao Discord
+data/sent_log.json
