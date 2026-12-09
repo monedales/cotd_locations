@@ -53,6 +53,14 @@ def test_get_webhook_url_raises_when_variable_missing(monkeypatch):
         get_webhook_url()
 
 
+@pytest.mark.parametrize("empty_value", ["", "   "])
+def test_get_webhook_url_raises_when_variable_empty(monkeypatch, empty_value):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", empty_value)
+
+    with pytest.raises(ValueError):
+        get_webhook_url()
+
+
 def test_send_notification_without_images(fake_post):
     calls, _ = fake_post
 
