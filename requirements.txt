@@ -1,7 +1,7 @@
 pytesseract;
 opencv-python;
 pillow;
-yt-dlp;
+yt-dlp[default];
 pytest;
 python-dotenv;
 httpx;

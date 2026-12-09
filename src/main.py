@@ -1,6 +1,7 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from consts import TIME_LIMIT_MS, CONTEXT_MS, VIDEO_URL
+from consts import TIME_LIMIT_MS, CONTEXT_MS, PIPELINE_TIMEZONE
 from image_ops import (
     load_image_grayscale,
     find_contours_from_grayscale,
@@ -9,8 +10,10 @@ from image_ops import (
     extract_balloon_text,
 )
 from video_ops import (
+    cleanup_old_media,
     clean_debug_screenshots,
     download_video,
+    find_video_url_for_date,
     find_monsters_frames,
     save_debug_crops,
     filter_frames_with_text,
@@ -22,6 +25,7 @@ from video_ops import (
 )
 from notifier import notify_monster, send_notification
 from sent_log import is_already_sent, mark_as_sent
+from exceptions import PipelineError
 from loguru import logger
 import os
 
@@ -46,11 +50,27 @@ def run_pipeline(path: str) -> tuple | None:
     return rect
 
 
-if __name__ == "__main__":
-    # run_pipeline("../media/screenshots/message-coco.png")
+def today_in_pipeline_timezone() -> str:
+    """Data de hoje (AAAA-MM-DD) no fuso do clã, não no fuso da máquina."""
+    return datetime.now(ZoneInfo(PIPELINE_TIMEZONE)).strftime("%Y-%m-%d")
+
+
+def run(target_date: str | None = None) -> None:
+    """Roda a pipeline completa para `target_date` (padrão: hoje no fuso
+    do clã): busca e baixa o vídeo, detecta os 8 eventos, salva os
+    screenshots e notifica o Discord, pulando mapas já enviados.
+    """
+    cleanup_old_media(today_in_pipeline_timezone())
     clean_debug_screenshots()
-    video_path = download_video(VIDEO_URL)
+    # "Hoje" no fuso do clã: o Browind posta ~20-21h (BRT) o vídeo do
+    # dia seguinte, então o vídeo de hoje já saiu na noite anterior.
+    if target_date is None:
+        target_date = today_in_pipeline_timezone()
+    video_url = find_video_url_for_date(target_date)
+    logger.info(f"Vídeo de {target_date}: {video_url}")
+    video_path = download_video(video_url)
     print(video_path)
+
     found_frames = find_monsters_frames(video_path, 80500, 500)
     save_debug_crops(video_path, found_frames)
     filtered_frames = filter_frames_with_text(video_path, found_frames)
@@ -86,6 +106,8 @@ if __name__ == "__main__":
     friendly_date = parsed_date.strftime("%B %d, %Y")
     send_notification(friendly_date, [])
 
+    saved_timestamps = {ts for ts, _frame in monster_locations}
+
     for index, item in enumerate(mapped_frames):
         timestamp, rect, text, map_data = item
 
@@ -96,24 +118,38 @@ if __name__ == "__main__":
             )
             continue
 
-        context_pos = index * 2
-        main_pos = index * 2 + 1
+        # Cada evento gera até 2 imagens: contexto (timestamp - CONTEXT_MS)
+        # e principal (timestamp). Procuramos pelo timestamp, não pela
+        # posição na lista, porque se um frame falhar a lista encolhe e
+        # as posições dos mapas seguintes desalinhariam.
+        main_timestamp = timestamp
+        context_timestamp = timestamp - CONTEXT_MS
 
-        context_timestamp = monster_locations[context_pos][0]
-        main_timestamp = monster_locations[main_pos][0]
+        if main_timestamp not in saved_timestamps:
+            logger.error(
+                f"Sem screenshot principal do mapa {index} ({map_data}) em "
+                f"'{video_name}'. Pulando a notificação deste mapa."
+            )
+            continue
 
-        context_path = f"{screenshots_dir}/{context_timestamp}.png"
         main_path = f"{screenshots_dir}/{main_timestamp}.png"
+        context_path = None
+        if context_timestamp in saved_timestamps:
+            context_path = f"{screenshots_dir}/{context_timestamp}.png"
 
         try:
             notify_monster(
                 map_data, [context_path, main_path], index, video_name
             )
             mark_as_sent(video_name, index)
-        except ValueError as exc:
+        except (ValueError, PipelineError) as exc:
             logger.error(
                 f"Falha ao notificar o mapa {index} ({map_data}) em "
                 f"'{video_name}'. Seguindo para o próximo.\n"
                 f"Motivo: {exc}"
             )
             continue
+
+if __name__ == "__main__":
+    # run_pipeline("../media/screenshots/message-coco.png")
+    run()

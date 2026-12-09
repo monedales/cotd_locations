@@ -22,3 +22,15 @@ class VideoDownloadError(PipelineError):
 
 class SpotTableError(PipelineError):
     pass
+
+
+class VideoDateResolutionError(PipelineError):
+    pass
+
+
+class VideoNotFoundError(PipelineError):
+    pass
+
+
+class EventCountMismatchError(PipelineError):
+    pass

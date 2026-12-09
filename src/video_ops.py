@@ -1,8 +1,9 @@
 import cv2  # type: ignore
 import yt_dlp
-from datetime import datetime, timedelta
+from datetime import datetime
 import os
 import re
+import shutil
 from loguru import logger
 
 from consts import (
@@ -13,11 +14,24 @@ from consts import (
     BALLOON_ROI_X2,
     BALLOON_ROI_Y2,
     SCREENSHOTS_DIR,
+    VIDEOS_DIR,
+    VIDEO_RETENTION_DAYS,
+    SCREENSHOT_RETENTION_DAYS,
     VIDEO_FOLDER_NAME_PATTERN,
-    MAP_MONSTER_ORDER
+    MAP_MONSTER_ORDER,
+    VIDEO_TITLE_DATE_PATTERN,
+    DATE_SANITY_TOLERANCE_DAYS,
+    CHANNEL_VIDEOS_URL,
+    CHANNEL_VIDEOS_TO_CHECK,
 )
 from data_types import TimestampData, TimestampTextData, TimestampImageData, TimestampMapData
-from exceptions import InsufficientEventsError, VideoDownloadError
+from exceptions import (
+    EventCountMismatchError,
+    InsufficientEventsError,
+    VideoDownloadError,
+    VideoDateResolutionError,
+    VideoNotFoundError,
+)
 from image_ops import (
     crop_fixed_region,
     find_contours_from_grayscale,
@@ -39,6 +53,164 @@ def clean_debug_screenshots(base_dir: str = SCREENSHOTS_DIR) -> None:
                     os.remove(inner_path)
 
 
+def _date_from_media_name(name: str) -> datetime | None:
+    """Data (AAAA-MM-DD) que nomeia um vídeo ou pasta de screenshots.
+
+    Aceita "2026-12-08", "2026-12-08.mp4" e "2026-12-08.mp4.part".
+    Devolve None se o nome não começar por uma data válida.
+    """
+    date_part = name.split(".", 1)[0]
+    if not re.fullmatch(VIDEO_FOLDER_NAME_PATTERN, date_part):
+        return None
+    try:
+        return datetime.strptime(date_part, "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _is_older_than(name: str, today: datetime, days: int) -> bool:
+    media_date = _date_from_media_name(name)
+    if media_date is None:
+        return False
+    return (today - media_date).days > days
+
+
+def cleanup_old_media(
+        today: str,
+        videos_dir: str = VIDEOS_DIR,
+        screenshots_dir: str = SCREENSHOTS_DIR,
+        video_retention_days: int = VIDEO_RETENTION_DAYS,
+        screenshot_retention_days: int = SCREENSHOT_RETENTION_DAYS,
+        ) -> None:
+    """Apaga vídeos e pastas de screenshots antigos para não acumular.
+
+    A idade vem da data no NOME (não do mtime): apaga o que tiver mais
+    de `*_retention_days` dias em relação a `today` (AAAA-MM-DD). Só
+    mexe em nomes que começam com uma data; o resto é preservado.
+    """
+    today_date = datetime.strptime(today, "%Y-%m-%d")
+
+    if os.path.isdir(videos_dir):
+        for entry in os.listdir(videos_dir):
+            entry_path = os.path.join(videos_dir, entry)
+            if os.path.isfile(entry_path) and _is_older_than(
+                    entry, today_date, video_retention_days):
+                os.remove(entry_path)
+                logger.info(f"Limpeza: vídeo antigo removido '{entry_path}'.")
+
+    if os.path.isdir(screenshots_dir):
+        for entry in os.listdir(screenshots_dir):
+            entry_path = os.path.join(screenshots_dir, entry)
+            is_video_folder = re.fullmatch(VIDEO_FOLDER_NAME_PATTERN, entry)
+            if os.path.isdir(entry_path) and is_video_folder and \
+                    _is_older_than(entry, today_date,
+                                   screenshot_retention_days):
+                shutil.rmtree(entry_path)
+                logger.info(
+                    f"Limpeza: screenshots antigos removidos '{entry_path}'."
+                )
+
+
+def resolve_video_date(title: str, upload_date: str) -> str:
+    """Determina a data (YYYY-MM-DD) que o vídeo representa.
+
+    Fonte principal: a data escrita no próprio título do vídeo (ex:
+    "All Monster Location September 4th 2026 - Creatures of the Deep:
+    Fishing"), porque é a mesma referência de calendário usada pela
+    comunidade para prever os códigos em `spot_table.json`. O
+    `upload_date` (metadado do yt-dlp) é usado só como checagem de
+    sanidade: se divergir demais do que o título diz, loga um aviso
+    (mas ainda confia no título) em vez de falhar silenciosamente como
+    a heurística antiga de "upload_date + 1 dia" fazia.
+    """
+    title_date = parse_title_date(title)
+
+    upload_date_parsed = datetime.strptime(upload_date, "%Y%m%d")
+    days_apart = abs((title_date - upload_date_parsed).days)
+    if days_apart > DATE_SANITY_TOLERANCE_DAYS:
+        logger.warning(
+            f"Data extraída do título "
+            f"({title_date.strftime('%Y-%m-%d')}) diverge do upload_date "
+            f"({upload_date_parsed.strftime('%Y-%m-%d')}) em "
+            f"{days_apart} dia(s) — mais que a tolerância de "
+            f"{DATE_SANITY_TOLERANCE_DAYS}. Título: '{title}'. Seguindo "
+            f"com a data do título."
+        )
+
+    return title_date.strftime("%Y-%m-%d")
+
+
+def parse_title_date(title: str) -> datetime:
+    """Extrai a data escrita no título do vídeo (ex: 'All Monster
+    Location September 4th 2026 - ...'). Levanta
+    `VideoDateResolutionError` se o título não tiver data reconhecível.
+    """
+    match = re.search(VIDEO_TITLE_DATE_PATTERN, title)
+    if not match:
+        raise VideoDateResolutionError(
+            f"Não foi possível extrair a data do título do vídeo: "
+            f"'{title}'. Esperado um padrão como 'All Monster Location "
+            f"September 4th 2026 - ...' (ou 'All Monster Spot ...')."
+        )
+
+    month_name, day, year = match.groups()
+    try:
+        title_date = datetime.strptime(
+            f"{month_name} {day} {year}", "%B %d %Y"
+        )
+    except ValueError as exc:
+        raise VideoDateResolutionError(
+            f"Título '{title}' tem uma data em formato não reconhecido "
+            f"('{month_name} {day} {year}')."
+        ) from exc
+
+    return title_date
+
+
+def find_video_url_for_date(
+    target_date: str,
+    channel_url: str = CHANNEL_VIDEOS_URL,
+    max_videos: int = CHANNEL_VIDEOS_TO_CHECK,
+) -> str:
+    """Procura, entre os últimos `max_videos` uploads do canal, o vídeo
+    cujo título tem a data `target_date` (AAAA-MM-DD) e devolve a URL.
+
+    Usa `extract_flat` para só listar os vídeos (título + id), sem
+    baixar nada nem abrir a página de cada um. Títulos sem data
+    reconhecível (ex: vídeos de outro assunto) são ignorados.
+    """
+    options = {
+        "extract_flat": True,
+        "playlistend": max_videos,
+        "quiet": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(channel_url, download=False)
+    except yt_dlp.utils.DownloadError as exc:
+        raise VideoDownloadError(
+            f"Falha ao listar os vídeos do canal '{channel_url}'.\n"
+            f"Erro original: {exc}"
+        ) from exc
+
+    entries = (info or {}).get("entries") or []
+    titles_seen = []
+    for entry in entries[:max_videos]:
+        title = entry.get("title") or ""
+        titles_seen.append(title)
+        try:
+            title_date = parse_title_date(title)
+        except VideoDateResolutionError:
+            continue
+        if title_date.strftime("%Y-%m-%d") == target_date:
+            return f"https://www.youtube.com/watch?v={entry['id']}"
+
+    raise VideoNotFoundError(
+        f"Nenhum dos últimos {max_videos} vídeos de '{channel_url}' é "
+        f"do dia {target_date}. Títulos vistos: {titles_seen}"
+    )
+
+
 def download_video(url: str) -> str:
     try:
         with yt_dlp.YoutubeDL() as ydl:
@@ -49,15 +221,14 @@ def download_video(url: str) -> str:
             f"Erro original: {exc}"
         ) from exc
 
-    original_data = info.get("upload_date")
-    if original_data is None:
+    upload_date = info.get("upload_date")
+    if upload_date is None:
         raise VideoDownloadError(
             f"O vídeo '{url}' não possui data de upload disponível nos "
             f"metadados retornados pelo yt-dlp."
         )
-    format_data = datetime.strptime(original_data, "%Y%m%d")
-    new_data = format_data + timedelta(days=1)
-    date_str = new_data.strftime("%Y-%m-%d")
+    title = info.get("title", "")
+    date_str = resolve_video_date(title, upload_date)
 
     output_path = ("../media/videos/" + date_str + ".mp4")
 
@@ -239,6 +410,8 @@ def reduce_duplicates(
         frames: TimestampTextData,
         time_limit_ms: int
         ) -> TimestampTextData:
+    if not frames:
+        return []
     groups = []
     current_group = [frames[0]]
 
@@ -293,6 +466,12 @@ def separate_monsters_group(frames: TimestampTextData,
 
 
 def assign_monsters_map(frames: TimestampTextData) -> TimestampMapData:
+    expected = len(MAP_MONSTER_ORDER)
+    if len(frames) != expected:
+        raise EventCountMismatchError(
+            f"Eram esperados exatamente {expected} eventos para associar "
+            f"aos mapas, mas {len(frames)} foram recebidos."
+        )
     result = []
     for i, item in enumerate(frames):
         map_data = MAP_MONSTER_ORDER[i]

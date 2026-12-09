@@ -71,7 +71,8 @@ def notify_monster(
 ) -> httpx.Response:
     map_name, monster_name = map_data
 
-    # quem chama passa na ordem: [contexto, principal]
+    # quem chama passa na ordem: [contexto, principal]; o contexto pode
+    # ser None quando o frame de contexto não pôde ser lido do vídeo
     context_path, main_path = event_image_paths
 
     reference_filename = MONSTER_REFERENCE_IMAGE[monster_name]
@@ -89,6 +90,7 @@ def notify_monster(
         )
 
     image_paths = [main_path, context_path, reference_path]
+    image_paths = [path for path in image_paths if path is not None]
 
     return send_notification(message, image_paths)
 
