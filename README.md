@@ -136,35 +136,85 @@ never gets that confirmation.
 
 ## Setup
 
-### Dependencies
+Step by step to run the pipeline on your own machine (macOS or Linux).
 
-- Python 3.14
-- Homebrew packages: `tesseract`, `ffmpeg`, `deno`
-  (yt-dlp needs a JavaScript runtime to download from YouTube; deno is
-  the one it uses by default)
+### 1. Get the code
+
+```bash
+git clone https://github.com/monedales/cotd_locations.git
+cd cotd_locations
+```
+
+### 2. Install the system tools
+
+You need Python 3.14, Tesseract (OCR), ffmpeg (joins video and audio
+after the download) and a JavaScript runtime (yt-dlp needs one to
+download from YouTube; deno is its default).
+
+macOS (Homebrew):
+
+```bash
+brew install python@3.14 tesseract ffmpeg deno
+```
+
+Ubuntu/Debian:
+
+```bash
+sudo apt install tesseract-ocr ffmpeg
+curl -fsSL https://deno.land/install.sh | sh     # or: npm install -g deno
+```
+
+### 3. Create the virtual env and install the Python packages
+
+From the project root:
 
 ```bash
 python3.14 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-brew install tesseract ffmpeg deno
+.venv/bin/python3.14 -m pip install -r requirements.txt
+```
+
+### 4. Configure the Discord webhook
+
+```bash
 cp .env.example .env
 ```
 
-Fill in `DISCORD_WEBHOOK_URL` in `.env` with your webhook URL.
+Open `.env` and paste the webhook URL after `DISCORD_WEBHOOK_URL=`.
+Ask the clan admin for it in private: anyone with this URL can post in
+the channel, so never commit `.env` or paste the URL in public.
 
-### Running
+### 5. Check that everything works
+
+```bash
+.venv/bin/python3.14 -m pytest
+```
+
+All tests should pass. They don't touch the network or Discord.
+
+### 6. Run it
 
 The code uses relative paths, so run it from inside `src/`:
 
 ```bash
 cd src
-python3.14 main.py                                   # today's video
-python3.14 -c "from main import run; run('2026-12-08')"   # a specific date
+../.venv/bin/python3.14 main.py                     # today's video (clan time zone)
+../.venv/bin/python3.14 main.py --date 2026-12-09   # a specific day
+../.venv/bin/python3.14 main.py --help              # options
 ```
 
-Old videos (older than 3 days) and screenshots (older than 14 days)
-are deleted automatically at the start of each run.
+Browind usually posts the next day's video around 8-9 PM (Brasília
+time), so after that you can already run it for the next day with
+`--date`. If the video for that date isn't on the channel yet, the run
+stops with `VideoNotFoundError` and nothing is posted.
+
+A full run downloads the video (~70 MB), takes a few minutes and posts
+to Discord. Old videos (older than 3 days) and screenshots (older than
+14 days) are deleted automatically at the start of each run.
+
+> **Running from more than one machine:** each machine keeps its own
+> `data/sent_log.json` (it is not versioned), so it only knows what *it*
+> already posted. If two people run the same day, Discord gets the
+> posts twice. Agree on who runs each day.
 
 ### Tests
 
