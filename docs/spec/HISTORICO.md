@@ -156,3 +156,22 @@ Saiu com o cabeçalho `October 07, 2026` e os 8 mapas com spot. A
   frame de contexto falhasse, todos os mapas seguintes recebiam a
   imagem errada. Agora são achadas pelo timestamp, e o contexto é
   opcional.
+
+## 2026-12-11 — Incidente "Decembee"
+
+- A rodada da manhã quebrou com `VideoDateResolutionError`: o título
+  da página do vídeo dizia "Decembee 11th 2026". A busca tinha achado
+  o vídeo porque o título da **listagem** do canal já estava certo
+  ("December 11th, 2026"); a falha veio da segunda leitura, em
+  `download_video`. `--date` não ajudava, porque o título era relido
+  de qualquer jeito.
+- Opções avaliadas: (A) reusar a data da busca no download; (B) mês
+  tolerante pelo prefixo de 3 letras; (C) cair no `upload_date`.
+  C descartada: o `upload_date` é a véspera (20261210) e a SPEC já
+  tinha rejeitado a heurística "upload_date + 1". Escolhida **A + B**.
+- `parse_title_date` passou a casar o mês pelas 3 primeiras letras
+  (`MONTH_ABBREVIATIONS`); `download_video(url, expected_date)` usa a
+  data da busca e só avisa se o título da página divergir.
+- Testes: novo `tests/test_video_download.py` e casos de typo em
+  `test_video_search.py`; 144 testes passando. A pipeline do dia rodou
+  em seguida.

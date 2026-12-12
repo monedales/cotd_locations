@@ -125,7 +125,11 @@ Diagramas: `docs/spec/pipeline_diagram.mmd` (detecção) e
   `VIDEO_TITLE_DATE_PATTERN`. Aceita "Monster"/"Monsters", qualquer
   palavra depois ("Location", "Spot"...), sufixo ordinal opcional e
   vírgula opcional (`"December 8, 2026"`, `"September 9th, 2026"`).
-  Título sem data ou com mês inválido → `VideoDateResolutionError`.
+  O mês é reconhecido pelas **3 primeiras letras** (`MONTH_ABBREVIATIONS`),
+  sem diferenciar maiúsculas, então typo depois delas passa
+  (`"Decembee"` → December). Título sem data, prefixo de mês
+  desconhecido (`"Dceember"`) ou dia impossível →
+  `VideoDateResolutionError`.
 - `resolve_video_date(title, upload_date)`: data do título; o
   `upload_date` do yt-dlp é só checagem de sanidade
   (`DATE_SANITY_TOLERANCE_DAYS = 2`). Se divergir, loga `warning` e
@@ -135,7 +139,11 @@ Diagramas: `docs/spec/pipeline_diagram.mmd` (detecção) e
   ignora títulos sem data, devolve a URL do vídeo da data alvo. Nenhum
   vídeo da data → `VideoNotFoundError`; erro do yt-dlp →
   `VideoDownloadError`.
-- `download_video(url)`: lê metadados, resolve a data pelo título,
+- `download_video(url, expected_date=None)`: lê metadados e decide a
+  data. Com `expected_date` (o que `run` passa, vindo da busca no
+  canal), usa essa data e só **avisa** se o título da página divergir
+  ou não tiver data legível; nem precisa de `upload_date`. Sem ela,
+  resolve pelo título da página com `resolve_video_date`. Depois
   baixa `bestvideo[height<=480]+bestaudio` com merge para `.mp4`. Se o
   arquivo da data já existe, **não baixa de novo**.
 - `find_monsters_frames(video_path, first_ms, intval_ms)`: a cada
@@ -261,6 +269,7 @@ mudar, recalibrar com `tools/debug_roi.py`.
 | `CHANNEL_VIDEOS_TO_CHECK` | 5 | vídeos olhados na busca |
 | `PIPELINE_TIMEZONE` | `America/Sao_Paulo` | "hoje" do clã |
 | `DATE_SANITY_TOLERANCE_DAYS` | 2 | título vs `upload_date` |
+| `MONTH_ABBREVIATIONS` | `("jan", …, "dec")` | mês do título pelo prefixo |
 | `MONSTER_REFERENCE_IMAGE` | dict monstro → arquivo | extensões variam |
 | `VIDEOS_DIR` | `../media/videos` | onde ficam os vídeos baixados |
 | `VIDEO_RETENTION_DAYS` | 3 | idade máxima de um vídeo |
@@ -293,6 +302,11 @@ mudar, recalibrar com `tools/debug_roi.py`.
   mesmo calendário da comunidade e não depende de fuso.
 - **Vídeo do dia por busca no canal** (título = data de hoje em BRT),
   não por URL fixa.
+- **Data lida uma vez só, na busca**: o título da listagem do canal e o
+  da página do vídeo podem diferir (um corrigido, outro com typo). A
+  data achada na busca é passada para `download_video`; o título da
+  página vira só conferência. Fallback para `upload_date` descartado:
+  ele é a véspera (o vídeo sai ~20-21h BRT do dia anterior).
 - **Spot pela tabela + ciclo de 26 dias**, sem depender de alguém
   atualizar a tabela.
 - **`httpx` síncrono**: o pipeline é todo síncrono.
