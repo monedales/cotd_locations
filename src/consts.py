@@ -50,3 +50,9 @@ VIDEO_TITLE_DATE_PATTERN = (
     r"All Monsters? \w+ (\w+) (\d{1,2})\w{0,2},? (\d{4})"
 )
 DATE_SANITY_TOLERANCE_DAYS = 2
+# O mês do título é reconhecido pelas 3 primeiras letras (tolera typo
+# no resto, ex: "Decembee"). As 12 abreviações em inglês são distintas.
+MONTH_ABBREVIATIONS = (
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec",
+)

@@ -87,7 +87,7 @@ def test_run_uses_given_target_date_to_find_video(pipeline):
     main.run("2026-12-08")
 
     assert ("find_url", ("2026-12-08",)) in pipeline.calls
-    assert ("download", ("https://yt/v",)) in pipeline.calls
+    assert ("download", ("https://yt/v", "2026-12-08")) in pipeline.calls
 
 
 def test_run_defaults_to_today_in_pipeline_timezone(pipeline, monkeypatch):

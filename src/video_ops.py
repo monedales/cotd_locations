@@ -21,6 +21,7 @@ from consts import (
     MAP_MONSTER_ORDER,
     VIDEO_TITLE_DATE_PATTERN,
     DATE_SANITY_TOLERANCE_DAYS,
+    MONTH_ABBREVIATIONS,
     CHANNEL_VIDEOS_URL,
     CHANNEL_VIDEOS_TO_CHECK,
 )
@@ -154,10 +155,12 @@ def parse_title_date(title: str) -> datetime:
         )
 
     month_name, day, year = match.groups()
+    month_prefix = month_name[:3].lower()
     try:
-        title_date = datetime.strptime(
-            f"{month_name} {day} {year}", "%B %d %Y"
-        )
+        if month_prefix not in MONTH_ABBREVIATIONS:
+            raise ValueError(f"mês desconhecido: '{month_name}'")
+        month = MONTH_ABBREVIATIONS.index(month_prefix) + 1
+        title_date = datetime(int(year), month, int(day))
     except ValueError as exc:
         raise VideoDateResolutionError(
             f"Título '{title}' tem uma data em formato não reconhecido "
@@ -211,7 +214,33 @@ def find_video_url_for_date(
     )
 
 
-def download_video(url: str) -> str:
+def _warn_if_title_disagrees(title: str, expected_date: str) -> None:
+    """Confere o título da página do vídeo contra a data já conhecida
+    (vinda da busca no canal). Só avisa: quem manda é `expected_date`.
+    """
+    try:
+        title_date = parse_title_date(title).strftime("%Y-%m-%d")
+    except VideoDateResolutionError as exc:
+        logger.warning(
+            f"Título da página do vídeo sem data legível; seguindo com "
+            f"{expected_date} (da busca no canal). Motivo: {exc}"
+        )
+        return
+    if title_date != expected_date:
+        logger.warning(
+            f"Título da página do vídeo diz {title_date}, mas a busca no "
+            f"canal achou {expected_date}. Seguindo com {expected_date}. "
+            f"Título: '{title}'."
+        )
+
+
+def download_video(url: str, expected_date: str | None = None) -> str:
+    """Baixa o vídeo para `../media/videos/AAAA-MM-DD.mp4`.
+
+    Se `expected_date` vier (a data que `find_video_url_for_date` já
+    resolveu pelo título da listagem), ela é usada e o título da página
+    só é conferido com aviso. Sem ela, a data sai do título da página.
+    """
     try:
         with yt_dlp.YoutubeDL() as ydl:
             info = ydl.extract_info(url, download=False)
@@ -221,14 +250,18 @@ def download_video(url: str) -> str:
             f"Erro original: {exc}"
         ) from exc
 
-    upload_date = info.get("upload_date")
-    if upload_date is None:
-        raise VideoDownloadError(
-            f"O vídeo '{url}' não possui data de upload disponível nos "
-            f"metadados retornados pelo yt-dlp."
-        )
     title = info.get("title", "")
-    date_str = resolve_video_date(title, upload_date)
+    if expected_date is not None:
+        _warn_if_title_disagrees(title, expected_date)
+        date_str = expected_date
+    else:
+        upload_date = info.get("upload_date")
+        if upload_date is None:
+            raise VideoDownloadError(
+                f"O vídeo '{url}' não possui data de upload disponível "
+                f"nos metadados retornados pelo yt-dlp."
+            )
+        date_str = resolve_video_date(title, upload_date)
 
     output_path = ("../media/videos/" + date_str + ".mp4")
 

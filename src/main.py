@@ -69,7 +69,7 @@ def run(target_date: str | None = None) -> None:
         target_date = today_in_pipeline_timezone()
     video_url = find_video_url_for_date(target_date)
     logger.info(f"Vídeo de {target_date}: {video_url}")
-    video_path = download_video(video_url)
+    video_path = download_video(video_url, target_date)
     print(video_path)
 
     found_frames = find_monsters_frames(video_path, 80500, 500)

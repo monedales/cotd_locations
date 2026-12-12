@@ -98,3 +98,38 @@ def test_wraps_yt_dlp_errors(fake_ydl):
     fake_ydl.error = yt_dlp.utils.DownloadError("sem rede")
     with pytest.raises(VideoDownloadError):
         find_video_url_for_date("2026-12-08")
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        # typo real do Browind em 11/12/2026
+        ("All Monster Location Decembee 11th 2026 - Creatures of the Deep: "
+         "Fishing #monster", "2026-12-11"),
+        ("All Monster Location december 1st 2026 - x", "2026-12-01"),
+        ("All Monster Location Sept 9th, 2026 - x", "2026-09-09"),
+    ],
+)
+def test_parse_title_date_tolerates_typo_after_month_prefix(title, expected):
+    assert parse_title_date(title) == datetime.fromisoformat(expected)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "All Monster Location Dceember 11th 2026 - x",  # typo no prefixo
+        "All Monster Location February 30th 2026 - x",  # dia inexistente
+    ],
+)
+def test_parse_title_date_rejects_unknown_prefix_or_impossible_day(title):
+    with pytest.raises(VideoDateResolutionError):
+        parse_title_date(title)
+
+
+def test_finds_video_even_when_listing_title_has_month_typo(fake_ydl):
+    fake_ydl.entries = [
+        {"id": "dec11", "title": "All Monster Location Decembee 11th 2026 - x"},
+    ]
+    assert find_video_url_for_date("2026-12-11") == (
+        "https://www.youtube.com/watch?v=dec11"
+    )
