@@ -175,3 +175,25 @@ Saiu com o cabeçalho `October 07, 2026` e os 8 mapas com spot. A
 - Testes: novo `tests/test_video_download.py` e casos de typo em
   `test_video_search.py`; 144 testes passando. A pipeline do dia rodou
   em seguida.
+
+## 2026-12-28 — Dockerfile, título sem mês e "is online"
+
+- Destino definido: CronJob no cluster do Laury, com a imagem no Docker
+  Hub. O Dockerfile foi montado em passos, rodando a cada mudança e
+  deixando o erro dizer o que faltava: `libGL.so.1`, `ffmpeg`,
+  `tesseract`, Deno.
+- Dúvidas antigas resolvidas: o OpenCV do `pip` decodifica AV1 no
+  container, e o YouTube aceitou o download de dentro dele (na rede da
+  Mona; na do cluster falta testar).
+- **Título sem mês**: o vídeo do dia veio como "All Monster Locations
+  28th 2026" e a busca não o achou. Passou a aceitar dia + ano, com um
+  vídeo vizinho de data completa por perto. Sem o vizinho, procurar
+  28/11 acharia o vídeo de 28/12.
+- **"is online"**: o print do Alaska caiu em "RAFLI MSS is online". A
+  primeira versão filtrava frame a frame e deixou passar "RAFLI MSS is
+  0", porque o texto aparece aos poucos; agora sai o balão inteiro.
+  Conferido no vídeo do dia: Alaska passou para "Patience ..." e os
+  outros 7 mapas não mudaram.
+- A Australia caiu na loja de varas. Fica para depois do Docker.
+- 160 testes passando, no Mac e no container. Rodada completa postada no
+  canal de teste.

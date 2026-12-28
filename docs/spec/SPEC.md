@@ -1,7 +1,7 @@
 # Creatures of the Deep — Monster Location Notifier
 
 **Criado em**: 2026-08-21
-**Última atualização**: 2026-12-09
+**Última atualização**: 2026-12-28
 
 Este arquivo descreve **como o projeto funciona hoje**. O caminho até
 aqui (decisões abandonadas, incidentes, calibrações) está em
@@ -136,8 +136,12 @@ Diagramas: `docs/spec/pipeline_diagram.mmd` (detecção) e
   segue com o título.
 - `find_video_url_for_date(target_date, channel_url, max_videos)`:
   lista o canal com `extract_flat` (só título e id, sem baixar),
-  ignora títulos sem data, devolve a URL do vídeo da data alvo. Nenhum
-  vídeo da data → `VideoNotFoundError`; erro do yt-dlp →
+  ignora títulos sem data, devolve a URL do vídeo da data alvo. Se
+  nenhum título tiver a data completa, aceita um **sem o mês** (`"All
+  Monster Locations 28th 2026"`) quando dia e ano batem **e** outro
+  vídeo da listagem, com data completa, está a até
+  `MONTHLESS_NEIGHBOR_MAX_DAYS` dias da data alvo; loga `warning`.
+  Nenhum vídeo da data → `VideoNotFoundError`; erro do yt-dlp →
   `VideoDownloadError`.
 - `download_video(url, expected_date=None)`: lê metadados e decide a
   data. Com `expected_date` (o que `run` passa, vindo da busca no
@@ -151,7 +155,13 @@ Diagramas: `docs/spec/pipeline_diagram.mmd` (detecção) e
   `(timestamp, rect)` já em coordenadas do frame inteiro. Hoje é
   chamada com `first_ms=80500`, `intval_ms=500`.
 - `filter_frames_with_text(video_path, found_frames)`: roda OCR em cada
-  candidato e mantém os com pelo menos `MIN_TEXT_LENGTH` caracteres.
+  candidato, mantém os com pelo menos `MIN_TEXT_LENGTH` caracteres e
+  passa o resultado por `drop_online_notices`.
+- `is_online_notice(text)` / `drop_online_notices(frames)`: descartam o
+  aviso `"<jogador> is online"`, que usa o mesmo balão da revelação. O
+  jogo escreve o texto aos poucos, então o **balão inteiro** (frames
+  com até `SAME_BALLOON_GAP_MS` entre si) sai se qualquer frame dele
+  tiver o aviso.
 - `reduce_duplicates(frames, time_limit_ms)`: agrupa candidatos
   seguidos com diferença ≤ `time_limit_ms` em relação ao último do
   grupo; devolve o último de cada grupo. Lista vazia → lista vazia.
@@ -260,6 +270,8 @@ mudar, recalibrar com `tools/debug_roi.py`.
 | faixa do balão (em `find_monsters_frames`) | largura 220-300, altura 45-80 | filtro geométrico |
 | threshold | 150 / 255 | binarização |
 | `MIN_TEXT_LENGTH` | 10 | OCR mínimo para aceitar candidato |
+| `ONLINE_NOTICE_PATTERN` | regex | aviso `"is online"`, tolera erro de OCR |
+| `SAME_BALLOON_GAP_MS` | 1000 | frames do mesmo balão na tela |
 | `TIME_LIMIT_MS` | 15000 | agrupamento por tempo |
 | `CONTEXT_MS` | 10000 | screenshot de contexto |
 | `first_ms` / `intval_ms` (em `run()`) | 80500 / 500 | início e passo da varredura |
@@ -270,6 +282,8 @@ mudar, recalibrar com `tools/debug_roi.py`.
 | `PIPELINE_TIMEZONE` | `America/Sao_Paulo` | "hoje" do clã |
 | `DATE_SANITY_TOLERANCE_DAYS` | 2 | título vs `upload_date` |
 | `MONTH_ABBREVIATIONS` | `("jan", …, "dec")` | mês do título pelo prefixo |
+| `MONTHLESS_TITLE_PATTERN` | regex | título só com dia e ano |
+| `MONTHLESS_NEIGHBOR_MAX_DAYS` | 7 | distância do vídeo vizinho que confirma o mês |
 | `MONSTER_REFERENCE_IMAGE` | dict monstro → arquivo | extensões variam |
 | `VIDEOS_DIR` | `../media/videos` | onde ficam os vídeos baixados |
 | `VIDEO_RETENTION_DAYS` | 3 | idade máxima de um vídeo |
@@ -325,9 +339,9 @@ mudar, recalibrar com `tools/debug_roi.py`.
 - `tests/fixtures/cloversalad_rotations.json`: retrato offline das
   rotações do cloversalad; os testes conferem que a tabela e a previsão
   por ciclo batem com ele por um ano.
-- Estado em 2026-12-09: 122 testes passando (a limpeza de media fica
-  em `tests/test_media_cleanup.py`). Cobertura medida em 2026-12-08:
-  95%.
+- Estado em 2026-12-28: 160 testes passando, no Mac e no
+  container (a limpeza de media fica em `tests/test_media_cleanup.py`).
+  Cobertura medida em 2026-12-08: 95%.
 - Para testar `logger.warning` do loguru, usar um sink temporário
   (`logger.add(...)` / `logger.remove(id)`), não `capsys`.
 
@@ -339,10 +353,9 @@ não há plano de extrair esses frames agora):
 - Balão pequeno do player não deve disparar.
 - Alaska com iceberg branco, sem balão, não deve disparar; iceberg
   junto com o balão do pássaro é o caso mais difícil.
-- Balão de aviso do jogo com o mesmo formato do balão de revelação,
-  ex: `"<jogador> is online"`. Tem texto legível, então passa pelo
-  filtro de OCR.
-- Telas de menu abertas por cima do jogo, ex: tela de iscas (`Lures`).
+- Telas de menu abertas por cima do jogo, ex: tela de iscas (`Lures`)
+  ou loja de varas (Australia em 2026-12-28). Ideia a validar em mais
+  vídeos: descartar o retângulo que encosta na borda direita da ROI.
 - Outros falsos positivos já vistos em vídeo: números do HUD, nametag
   de outro jogador, barra do minigame, textura de rocha, transição
   entre mapas.
@@ -391,7 +404,37 @@ incluindo esta SPEC) é versionada.
 **Adiado**: fixtures de testes com prints reais do jogo (ver casos não
 cobertos na seção 9).
 
-## 11. Status e próximos passos
+## 11. Container (Docker)
+
+O `Dockerfile` na raiz gera uma imagem com tudo que a pipeline precisa.
+
+- Base `python:3.14` (versão fixa, igual à do `.venv`; `latest` muda
+  sozinha).
+- Pacotes do sistema: `libgl1` (OpenCV), `ffmpeg` (o yt-dlp junta
+  imagem e som) e `tesseract-ocr`. O Deno, runtime JS do yt-dlp, é
+  copiado da imagem oficial `denoland/deno`.
+- `PYTHONUNBUFFERED=1`: os `print` aparecem no log na hora.
+- As camadas vão do que menos muda pro que mais muda: `apt`, Deno,
+  `requirements.txt` + `pip`, código. Mexer no código não reinstala nada.
+- `WORKDIR /app/src` antes do `ENTRYPOINT`, por causa dos caminhos
+  relativos `../media` e `../data`.
+- O **webhook nunca entra na imagem**: `.env` está no `.dockerignore` e
+  a variável é passada na execução. No `.env`, a URL fica **sem aspas**,
+  porque o `docker run --env-file` não as remove.
+- O `data/sent_log.json` também fica fora. Sem volume, cada container
+  começa sem registro, e rodar duas vezes posta duas vezes.
+
+```bash
+docker build -t cotd .
+docker run --rm --env-file .env cotd                       # posta no Discord
+docker run --rm cotd --date 2026-12-27                     # argumentos do main.py
+docker run --rm -w /app --entrypoint python cotd -m pytest # testes
+```
+
+O cluster de destino é `amd64` e o Mac é `arm64`: a imagem publicada
+precisa de `--platform linux/amd64`.
+
+## 12. Status e próximos passos
 
 - [x] Detecção dos 8 eventos no vídeo real
 - [x] Associação mapa/monstro por ordem
@@ -403,6 +446,11 @@ cobertos na seção 9).
 - [x] Spot previsto pelo ciclo de 26 dias
 - [x] Suíte de testes unitários
 - [x] Limpeza automática de vídeos e screenshots antigos
+- [x] Dockerfile: rodada completa no container, postada no canal de
+      teste (2026-12-28)
+- [ ] Publicar a imagem no Docker Hub e criar o CronJob no cluster do
+      Laury (Secret do webhook, volume do `sent_log.json`, horário)
+- [ ] Filtrar telas de menu (ver seção 9)
 - [ ] README visual usando as imagens de `docs/images/`
 - [ ] Rodar o pipeline completo de novo com as mudanças de 2026-12-08
 - [ ] Execução agendada diária (agendado no PC; talvez um servidor no
@@ -416,7 +464,7 @@ cobertos na seção 9).
 - [ ] Endurecer o reuso silencioso de vídeo já baixado em
       `download_video`
 
-## 12. Glossário
+## 13. Glossário
 
 - **Balão de revelação**: balão branco de fala que aparece numa região
   fixa da tela depois que a vara cai nas bolhas; gatilho da captura.
