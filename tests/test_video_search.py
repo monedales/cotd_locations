@@ -133,3 +133,47 @@ def test_finds_video_even_when_listing_title_has_month_typo(fake_ydl):
     assert find_video_url_for_date("2026-12-11") == (
         "https://www.youtube.com/watch?v=dec11"
     )
+
+
+# Listagem real do canal em 28/12/2026: o vídeo do dia veio sem o mês
+MONTHLESS_LISTING = [
+    {"id": "donut", "title": "PUSH LEVEL 216-238! DONUT HUNT"},
+    {"id": "dec28", "title": "All Monster Locations 28th 2026 - Creatures "
+                             "of the Deep: Fishing #monsterhunter"},
+    {"id": "dec27", "title": "All Monster Locations December 27th, 2026 - "
+                             "Creatures of the Deep: Fishing #monster"},
+    {"id": "dec26", "title": "All Monster Locations December 26, 2026 - "
+                             "Creatures of the Deep: Fishing"},
+]
+
+
+def test_finds_video_when_title_has_no_month(fake_ydl):
+    fake_ydl.entries = MONTHLESS_LISTING
+    assert find_video_url_for_date("2026-12-28").endswith("v=dec28")
+
+
+@pytest.mark.parametrize(
+    "target_date",
+    [
+        "2026-11-28",  # mesmo dia, outro mês
+        "2025-12-28",  # mesmo dia e mês, outro ano
+        "2026-12-29",  # outro dia
+    ],
+)
+def test_monthless_title_is_not_used_for_other_dates(fake_ydl, target_date):
+    fake_ydl.entries = MONTHLESS_LISTING
+    with pytest.raises(VideoNotFoundError):
+        find_video_url_for_date(target_date)
+
+
+def test_monthless_title_needs_a_dated_neighbor(fake_ydl):
+    fake_ydl.entries = MONTHLESS_LISTING[:2]
+    with pytest.raises(VideoNotFoundError):
+        find_video_url_for_date("2026-12-28")
+
+
+def test_full_date_wins_over_monthless_title(fake_ydl):
+    fake_ydl.entries = MONTHLESS_LISTING[:2] + [
+        {"id": "full", "title": "All Monster Locations December 28th, 2026"},
+    ]
+    assert find_video_url_for_date("2026-12-28").endswith("v=full")

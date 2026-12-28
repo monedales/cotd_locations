@@ -9,6 +9,8 @@ from loguru import logger
 from consts import (
     MS_PER_SECOND,
     MIN_TEXT_LENGTH,
+    ONLINE_NOTICE_PATTERN,
+    SAME_BALLOON_GAP_MS,
     BALLOON_ROI_X1,
     BALLOON_ROI_Y1,
     BALLOON_ROI_X2,
@@ -22,6 +24,8 @@ from consts import (
     VIDEO_TITLE_DATE_PATTERN,
     DATE_SANITY_TOLERANCE_DAYS,
     MONTH_ABBREVIATIONS,
+    MONTHLESS_TITLE_PATTERN,
+    MONTHLESS_NEIGHBOR_MAX_DAYS,
     CHANNEL_VIDEOS_URL,
     CHANNEL_VIDEOS_TO_CHECK,
 )
@@ -170,6 +174,17 @@ def parse_title_date(title: str) -> datetime:
     return title_date
 
 
+def _monthless_title_matches(title: str, target: datetime) -> bool:
+    """True se o título traz só dia e ano (sem mês) e eles batem com
+    `target` (ex: "All Monster Locations 28th 2026 - ...").
+    """
+    match = re.search(MONTHLESS_TITLE_PATTERN, title)
+    if not match:
+        return False
+    day, year = match.groups()
+    return int(day) == target.day and int(year) == target.year
+
+
 def find_video_url_for_date(
     target_date: str,
     channel_url: str = CHANNEL_VIDEOS_URL,
@@ -181,6 +196,11 @@ def find_video_url_for_date(
     Usa `extract_flat` para só listar os vídeos (título + id), sem
     baixar nada nem abrir a página de cada um. Títulos sem data
     reconhecível (ex: vídeos de outro assunto) são ignorados.
+
+    Se nenhum título tiver a data completa, aceita um sem o mês cujo dia
+    e ano batam, desde que outro vídeo da listagem com data completa
+    esteja perto de `target_date`. Sem essa checagem, procurar 28/11
+    acharia o vídeo "28th 2026" de dezembro.
     """
     options = {
         "extract_flat": True,
@@ -198,15 +218,31 @@ def find_video_url_for_date(
 
     entries = (info or {}).get("entries") or []
     titles_seen = []
+    target = datetime.strptime(target_date, "%Y-%m-%d")
+    monthless_entry = None
+    has_close_neighbor = False
     for entry in entries[:max_videos]:
         title = entry.get("title") or ""
         titles_seen.append(title)
         try:
             title_date = parse_title_date(title)
         except VideoDateResolutionError:
+            if monthless_entry is None and \
+                    _monthless_title_matches(title, target):
+                monthless_entry = entry
             continue
-        if title_date.strftime("%Y-%m-%d") == target_date:
+        if title_date == target:
             return f"https://www.youtube.com/watch?v={entry['id']}"
+        if abs((title_date - target).days) <= MONTHLESS_NEIGHBOR_MAX_DAYS:
+            has_close_neighbor = True
+
+    if monthless_entry is not None and has_close_neighbor:
+        logger.warning(
+            f"Título sem o mês: '{monthless_entry['title']}'. Dia e ano "
+            f"batem com {target_date} e há vídeos de datas próximas na "
+            f"listagem. Seguindo com ele."
+        )
+        return f"https://www.youtube.com/watch?v={monthless_entry['id']}"
 
     raise VideoNotFoundError(
         f"Nenhum dos últimos {max_videos} vídeos de '{channel_url}' é "
@@ -338,6 +374,39 @@ def find_monsters_frames(
     return found_frames
 
 
+def is_online_notice(text: str) -> bool:
+    """True se o texto é o aviso "<jogador> is online" do jogo."""
+    return re.search(ONLINE_NOTICE_PATTERN, text, re.IGNORECASE) is not None
+
+
+def drop_online_notices(frames: TimestampTextData) -> TimestampTextData:
+    """Remove os balões de aviso "<jogador> is online".
+
+    O balão escreve o texto aos poucos, então o primeiro frame pode ter
+    só "RAFLI MSS is o". Por isso o balão inteiro é descartado (frames
+    seguidos, com até `SAME_BALLOON_GAP_MS` entre eles) quando qualquer
+    frame dele tem o aviso completo.
+    """
+    balloons: list[TimestampTextData] = []
+    for item in frames:
+        if balloons and \
+                item[0] - balloons[-1][-1][0] <= SAME_BALLOON_GAP_MS:
+            balloons[-1].append(item)
+        else:
+            balloons.append([item])
+
+    kept_frames = []
+    for balloon in balloons:
+        if any(is_online_notice(text) for _ts, _rect, text in balloon):
+            logger.info(
+                f"Balão em {balloon[0][0]}ms descartado: aviso de jogador "
+                f"online ('{balloon[-1][2]}')."
+            )
+            continue
+        kept_frames.extend(balloon)
+    return kept_frames
+
+
 def filter_frames_with_text(
         video_path: str,
         found_frames: TimestampData
@@ -359,7 +428,7 @@ def filter_frames_with_text(
         if len(cleaned_text) >= MIN_TEXT_LENGTH:
             filtered_frames.append((timestamp_ms, rect, cleaned_text))
     capture.release()
-    return filtered_frames
+    return drop_online_notices(filtered_frames)
 
 
 def save_debug_crops(

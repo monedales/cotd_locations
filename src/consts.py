@@ -1,5 +1,10 @@
 MS_PER_SECOND = 1000
 MIN_TEXT_LENGTH = 10
+# Aviso do jogo "<jogador> is online": mesmo balão, mas não é revelação.
+# Tolera o OCR trocar espaço, "l" e "i" (ex: "is onIine", "is on1ine").
+ONLINE_NOTICE_PATTERN = r"\bis\s*on[li1|][li1|]ne\b"
+# Candidatos separados por até este tempo são o mesmo balão na tela.
+SAME_BALLOON_GAP_MS = 1000
 TIME_LIMIT_MS = 15000
 CONTEXT_MS = 10000
 
@@ -49,6 +54,11 @@ PIPELINE_TIMEZONE = "America/Sao_Paulo"
 VIDEO_TITLE_DATE_PATTERN = (
     r"All Monsters? \w+ (\w+) (\d{1,2})\w{0,2},? (\d{4})"
 )
+# Título sem o mês (ex: "All Monster Locations 28th 2026"): só dia e ano.
+MONTHLESS_TITLE_PATTERN = r"All Monsters? \w+ (\d{1,2})\w{0,2},? (\d{4})"
+# Só aceitamos um título sem mês se outro vídeo da listagem, com data
+# completa, estiver a no máximo esta distância da data procurada.
+MONTHLESS_NEIGHBOR_MAX_DAYS = 7
 DATE_SANITY_TOLERANCE_DAYS = 2
 # O mês do título é reconhecido pelas 3 primeiras letras (tolera typo
 # no resto, ex: "Decembee"). As 12 abreviações em inglês são distintas.

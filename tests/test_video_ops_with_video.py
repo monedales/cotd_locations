@@ -23,9 +23,11 @@ from consts import BALLOON_ROI_X1, BALLOON_ROI_Y1
 from exceptions import VideoDateResolutionError, VideoDownloadError
 from video_ops import (
     download_video,
+    drop_online_notices,
     extract_monsters_locations,
     filter_frames_with_text,
     find_monsters_frames,
+    is_online_notice,
     save_debug_crops,
     save_monster_locations,
 )
@@ -134,6 +136,55 @@ def test_filter_frames_with_text_keeps_only_readable_text(
     result = filter_frames_with_text(synthetic_video, candidates)
 
     assert result == [(2000, BALLOON_RECT, "SOMETHING BIG!")]
+
+
+def test_filter_frames_with_text_discards_online_notice(
+    synthetic_video, monkeypatch,
+):
+    answers = iter(["There must be SOMETHING!", "RAFLI MSS is online"])
+    monkeypatch.setattr(
+        video_ops, "extract_balloon_text", lambda frame, rect: next(answers)
+    )
+    candidates = [(500, BALLOON_RECT), (2500, BALLOON_RECT)]
+
+    result = filter_frames_with_text(synthetic_video, candidates)
+
+    assert result == [(500, BALLOON_RECT, "There must be SOMETHING!")]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("RAFLI MSS is online", True),  # caso real de 28/12/2026
+        ("RAFLI MSS\nis online", True),
+        ("Player IS ONIINE", True),
+        ("Player is on1ine", True),
+        ("There must be SOMETHING!", False),
+        ("Ok, now we're waiting patiently", False),
+        ("The fish is on the line", False),
+    ],
+)
+def test_is_online_notice(text, expected):
+    assert is_online_notice(text) is expected
+
+
+def test_drop_online_notices_removes_whole_balloon():
+    # caso real: o 1º frame do balão ainda estava com o texto incompleto
+    patience = (814500, BALLOON_RECT, "Patience ...")
+    after = (828500, BALLOON_RECT, "There must be SOMETHING!")
+    frames = [
+        patience,
+        (824500, BALLOON_RECT, "RAFLI MSS is 0"),
+        (825000, BALLOON_RECT, "RAFLI MSS is online"),
+        (825500, BALLOON_RECT, "RAFLI MSS is online"),
+        after,
+    ]
+
+    assert drop_online_notices(frames) == [patience, after]
+
+
+def test_drop_online_notices_accepts_empty_list():
+    assert drop_online_notices([]) == []
 
 
 def test_filter_frames_with_text_skips_unreadable_frame(
