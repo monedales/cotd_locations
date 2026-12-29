@@ -210,7 +210,8 @@ Diagramas: `docs/spec/pipeline_diagram.mmd` (detecção) e
 
 - `load_sent_log()`, `is_already_sent(date_str, map_index)`,
   `mark_as_sent(date_str, map_index)` sobre `data/sent_log.json`
-  (`{"AAAA-MM-DD": [índices já enviados]}`). Um mapa só é marcado
+  (`{"AAAA-MM-DD": [índices já enviados]}`). A variável de ambiente
+  `SENT_LOG_PATH` troca o caminho (usada no cluster). Um mapa só é marcado
   depois que o Discord respondeu 2xx.
 
 ### `main.py` — orquestração
@@ -339,7 +340,7 @@ mudar, recalibrar com `tools/debug_roi.py`.
 - `tests/fixtures/cloversalad_rotations.json`: retrato offline das
   rotações do cloversalad; os testes conferem que a tabela e a previsão
   por ciclo batem com ele por um ano.
-- Estado em 2026-12-28: 160 testes passando, no Mac e no
+- Estado em 2026-12-28: 163 testes passando, no Mac e no
   container (a limpeza de media fica em `tests/test_media_cleanup.py`).
   Cobertura medida em 2026-12-08: 95%.
 - Para testar `logger.warning` do loguru, usar um sink temporário
@@ -422,7 +423,9 @@ O `Dockerfile` na raiz gera uma imagem com tudo que a pipeline precisa.
   a variável é passada na execução. No `.env`, a URL fica **sem aspas**,
   porque o `docker run --env-file` não as remove.
 - O `data/sent_log.json` também fica fora. Sem volume, cada container
-  começa sem registro, e rodar duas vezes posta duas vezes.
+  começa sem registro, e rodar duas vezes posta duas vezes. No cluster,
+  `SENT_LOG_PATH` aponta para um volume montado em `/state`. Não montar
+  em `/app/data`: esconderia o `spot_table.json`.
 
 ```bash
 docker build -t cotd .

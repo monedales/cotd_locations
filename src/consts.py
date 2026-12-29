@@ -1,3 +1,5 @@
+import os
+
 MS_PER_SECOND = 1000
 MIN_TEXT_LENGTH = 10
 # Aviso do jogo "<jogador> is online": mesmo balão, mas não é revelação.
@@ -43,7 +45,9 @@ MONSTER_REFERENCE_IMAGE = {
 
 SPOT_TABLE_PATH = "../data/spot_table.json"
 SPOT_CYCLE_DAYS = 26
-SENT_LOG_PATH = "../data/sent_log.json"
+# No cluster, a variável aponta para um volume que sobrevive ao container.
+# O volume não pode ser montado em `data/`: esconderia o spot_table.json.
+SENT_LOG_PATH = os.getenv("SENT_LOG_PATH") or "../data/sent_log.json"
 WEBHOOK_TIMEOUT_SECONDS = 30
 
 CHANNEL_VIDEOS_URL = "https://www.youtube.com/@BrowindChannel/videos"

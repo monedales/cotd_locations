@@ -5,6 +5,7 @@ esse valor por um arquivo dentro de `tmp_path` (pasta temporária que o
 pytest cria e apaga), assim o `data/sent_log.json` real nunca é tocado.
 """
 import json
+import runpy
 
 import pytest
 
@@ -51,3 +52,24 @@ def test_mark_as_sent_keeps_other_dates(log_path):
         "2026-12-07": [0, 1],
         "2026-12-08": [5],
     }
+
+
+def read_path_from_consts():
+    """Executa consts.py do zero, relendo a variável de ambiente."""
+    return runpy.run_path("consts.py")["SENT_LOG_PATH"]
+
+
+def test_sent_log_path_comes_from_environment(monkeypatch):
+    monkeypatch.setenv("SENT_LOG_PATH", "/state/sent_log.json")
+
+    assert read_path_from_consts() == "/state/sent_log.json"
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_sent_log_path_default_without_variable(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("SENT_LOG_PATH", raising=False)
+    else:
+        monkeypatch.setenv("SENT_LOG_PATH", value)
+
+    assert read_path_from_consts() == "../data/sent_log.json"
